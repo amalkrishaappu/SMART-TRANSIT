@@ -85,9 +85,12 @@
                             <li class="nav-item">
                                 <a class="nav-link" href="{% url 'admin-location-requests' %}"><i class="fas fa-exchange-alt me-1"></i> Location Requests</a>
                             </li>
+                            <li class="nav-item">
+                                <a class="nav-link" href="{% url 'admin-live-fleet' %}"><i class="fas fa-location-arrow me-1"></i> Live Fleet</a>
+                            </li>
                         {% elif user.role == 'STUDENT' %}
                             <li class="nav-item">
-                                <a class="nav-link active" href="{% url 'student-location-request' %}"><i class="fas fa-map-marker-alt me-1"></i> My Bus & Location Changes</a>
+                                <a class="nav-link active" href="{% url 'student-location-request' %}"><i class="fas fa-bus me-1"></i> My Bus & Live Tracking</a>
                             </li>
                         {% elif user.role == 'DRIVER' %}
                             <li class="nav-item">

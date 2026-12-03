@@ -98,6 +98,44 @@
         </div>
     </div>
 
+    <!-- Live bus location, ETA, and delay status -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="card card-custom p-4 border-start border-4 border-success" id="liveTracker">
+                <div class="d-flex justify-content-between align-items-start flex-wrap gap-3">
+                    <div>
+                        <h4 class="fw-bold mb-1"><i class="fas fa-location-arrow text-success me-2"></i>Live Bus Tracking</h4>
+                        <p class="text-muted mb-0 small">Your assigned bus updates every few seconds. Arrival time is estimated from the latest position along the route.</p>
+                    </div>
+                    <span class="badge bg-secondary px-3 py-2" id="livePhaseBadge">Checking…</span>
+                </div>
+                <div class="row g-3 mt-1">
+                    <div class="col-md-3">
+                        <small class="text-muted text-uppercase fw-bold">Status</small>
+                        <div class="fw-bold fs-5" id="livePhase">—</div>
+                        <small class="text-muted" id="liveBetween"></small>
+                    </div>
+                    <div class="col-md-3">
+                        <small class="text-muted text-uppercase fw-bold">Estimated arrival</small>
+                        <div class="fw-bold fs-5" id="liveEta">—</div>
+                        <small class="text-muted" id="liveTarget"></small>
+                    </div>
+                    <div class="col-md-3">
+                        <small class="text-muted text-uppercase fw-bold">Scheduled time</small>
+                        <div class="fw-bold fs-5" id="liveScheduled">—</div>
+                        <small class="text-muted" id="liveDirection"></small>
+                    </div>
+                    <div class="col-md-3">
+                        <small class="text-muted text-uppercase fw-bold">Last position</small>
+                        <div class="fw-bold" id="liveFresh">—</div>
+                        <small class="text-muted" id="liveSpeed"></small>
+                    </div>
+                </div>
+                <div class="alert alert-warning py-2 small mt-3 mb-0" id="liveDelayBox" style="display:none;"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Main Content: Request Form & Map -->
     <div class="row">
         <!-- Request Submission Form -->
@@ -214,16 +252,17 @@
         <div class="col-lg-6 mb-4">
             <div class="card card-custom p-3 h-100">
                 <div class="d-flex justify-content-between align-items-center mb-2">
-                    <h5 class="fw-bold mb-0"><i class="fas fa-map-marked-alt text-primary me-2"></i>Route Stops Visualizer</h5>
+                    <h5 class="fw-bold mb-0"><i class="fas fa-map-marked-alt text-primary me-2"></i>Live Route Map</h5>
                     <span class="badge bg-light text-dark border"><i class="fas fa-route me-1"></i> {{ assignment.route.route_name }}</span>
                 </div>
-                <p class="text-muted small mb-2">View all stops along your route. Click markers to preview locations.</p>
+                <p class="text-muted small mb-2">Stops along your route, with the bus marker moving as new locations arrive.</p>
                 <div id="routeMap" class="map-container"></div>
                 <div class="mt-3 small d-flex flex-wrap gap-3">
                     <div><span class="badge bg-success p-1"><i class="fas fa-circle"></i></span> Current Pickup</div>
                     <div><span class="badge bg-danger p-1"><i class="fas fa-circle"></i></span> Current Drop</div>
                     <div><span class="badge bg-warning text-dark p-1"><i class="fas fa-circle"></i></span> Proposed Target</div>
                     <div><span class="badge bg-secondary p-1"><i class="fas fa-circle"></i></span> Other Route Stops</div>
+                    <div><span class="badge bg-primary p-1"><i class="fas fa-bus"></i></span> Live Bus</div>
                 </div>
             </div>
         </div>
@@ -357,7 +396,67 @@ const routeStops = [
 const currentPickupId = {{ assignment.active_pickup_stop.id }};
 const currentDropId = {{ assignment.active_drop_stop.id }};
 
-let map, markersLayer;
+let map, markersLayer, busMarker;
+
+const busIcon = L.divIcon({
+    className: '',
+    html: '<div style="background:#0077b6;color:#fff;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);"><i class="fas fa-bus"></i></div>',
+    iconSize: [34, 34],
+    iconAnchor: [17, 17]
+});
+
+function phaseBadgeClass(phase) {
+    if (phase === 'DELAYED') return 'bg-danger';
+    if (phase === 'PASSED_STOP') return 'bg-dark';
+    if (phase === 'ARRIVING') return 'bg-success';
+    if (phase === 'ON_THE_WAY') return 'bg-primary';
+    if (phase === 'COMPLETED') return 'bg-secondary';
+    return 'bg-warning text-dark';
+}
+
+function refreshLiveBus() {
+    fetch('/api/v1/tracking/my-bus/')
+        .then(res => res.json().then(data => ({ ok: res.ok, data })))
+        .then(({ ok, data }) => {
+            if (!ok) return;
+            const badge = document.getElementById('livePhaseBadge');
+            badge.className = 'badge px-3 py-2 ' + phaseBadgeClass(data.phase);
+            badge.textContent = data.phase_label;
+            document.getElementById('livePhase').textContent = data.phase_label;
+            document.getElementById('liveBetween').textContent = data.between || data.direction_label || '';
+            const targetKind = data.target_kind === 'drop' ? 'Drop' : 'Pickup';
+            document.getElementById('liveTarget').textContent = data.target_stop_name ? targetKind + ': ' + data.target_stop_name : '';
+            document.getElementById('liveScheduled').textContent = data.scheduled_time ? data.scheduled_time + ' hrs' : '—';
+            document.getElementById('liveDirection').textContent = data.direction_label || '';
+            if (data.eta_minutes === null || data.eta_minutes === undefined) {
+                document.getElementById('liveEta').textContent = data.phase === 'PASSED_STOP' ? 'Stop passed' : 'Waiting for departure';
+            } else if (data.eta_minutes <= 1 && data.phase !== 'PASSED_STOP') {
+                document.getElementById('liveEta').textContent = 'Now' + (data.eta_clock ? ' (' + data.eta_clock + ')' : '');
+            } else {
+                document.getElementById('liveEta').textContent = data.eta_minutes + ' min' + (data.eta_clock ? ' · ' + data.eta_clock : '');
+            }
+            document.getElementById('liveFresh').textContent = data.location_fresh ? 'Live' : (data.recorded_at ? 'Last known' : 'No position yet');
+            document.getElementById('liveSpeed').textContent = data.speed_kmh ? Math.round(data.speed_kmh) + ' km/h' : '';
+            const delayBox = document.getElementById('liveDelayBox');
+            if (data.delay_minutes > 0 || data.phase === 'DELAYED') {
+                delayBox.style.display = 'block';
+                delayBox.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i><strong>Delay notice.</strong> ' +
+                    (data.delay_reason || 'This bus is running behind the scheduled time.');
+            } else {
+                delayBox.style.display = 'none';
+            }
+            if (map && data.latitude && data.longitude) {
+                const latlng = [data.latitude, data.longitude];
+                if (!busMarker) {
+                    busMarker = L.marker(latlng, { icon: busIcon, zIndexOffset: 1000 }).addTo(map);
+                } else {
+                    busMarker.setLatLng(latlng);
+                }
+                busMarker.bindPopup('<strong>' + data.bus_number + '</strong><br>' + data.phase_label);
+            }
+        })
+        .catch(() => {});
+}
 
 // Initialize Map
 function initMap() {
@@ -473,6 +572,8 @@ function getStopSequence(stopId) {
 
 document.addEventListener('DOMContentLoaded', function() {
     initMap();
+    refreshLiveBus();
+    setInterval(refreshLiveBus, 5000);
     const today = new Date();
     today.setDate(today.getDate() + 1);
     const dateStr = today.toISOString().split('T')[0];

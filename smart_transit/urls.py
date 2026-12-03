@@ -12,6 +12,7 @@ from apps.routes.views import (
     admin_add_route_action, admin_delete_route_action,
     admin_add_stop_action, admin_delete_stop_action
 )
+from apps.tracking.views import admin_live_fleet_view
 
 urlpatterns = [
     path('django-admin/', admin.site.urls),
@@ -30,6 +31,7 @@ urlpatterns = [
     path('admin/bus-allotment/', admin_bus_allotment_view, name='admin-bus-allotment'),
     path('admin/allot-bus/<int:student_id>/', admin_allot_bus_action, name='admin-allot-bus-action'),
     path('admin/location-requests/', admin_location_requests_view, name='admin-location-requests'),
+    path('admin/live-fleet/', admin_live_fleet_view, name='admin-live-fleet'),
 
     # Fleet, Driver & Route Management Actions
     path('admin/buses/add/', admin_add_bus_action, name='admin-add-bus'),
@@ -47,5 +49,6 @@ urlpatterns = [
 
     # REST APIs
     path('api/v1/routes/', include('apps.routes.urls')),
+    path('api/v1/tracking/', include('apps.tracking.urls')),
     path('api/v1/', include('apps.notifications.urls')),
 ]

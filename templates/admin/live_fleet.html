@@ -1,0 +1,124 @@
+{% extends 'base.html' %}
+
+{% block title %}Live Fleet - Administrator{% endblock %}
+
+{% block content %}
+<div class="container-fluid px-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="fas fa-location-arrow text-primary me-2"></i>Live Fleet Monitor</h2>
+            <p class="text-muted mb-0">Watch every college bus, then send a delay or route-change notice to the students, parents, and driver on that bus.</p>
+        </div>
+        <span class="badge bg-primary px-3 py-2">{{ active_trips }} trip{{ active_trips|pluralize }} in progress</span>
+    </div>
+
+    {% if messages %}
+        {% for message in messages %}
+            <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+        {% endfor %}
+    {% endif %}
+
+    <div class="row">
+        <div class="col-lg-8 mb-4">
+            <div class="card card-custom p-3 h-100">
+                <div id="fleetMap" class="map-container" style="height: 520px;"></div>
+            </div>
+        </div>
+        <div class="col-lg-4 mb-4">
+            <div class="card card-custom p-4 mb-3">
+                <h5 class="fw-bold mb-3"><i class="fas fa-bullhorn text-warning me-2"></i>Send a notice</h5>
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Bus</label>
+                        <select class="form-select" name="bus_id" required>
+                            {% for bus in buses %}
+                                <option value="{{ bus.id }}">{{ bus.bus_number }} — {{ bus.registration_number }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Notice type</label>
+                        <select class="form-select" name="notification_type">
+                            <option value="BUS_DELAY">Delay</option>
+                            <option value="ROUTE_CHANGE">Route change</option>
+                            <option value="GENERAL">General announcement</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold">Title</label>
+                        <input class="form-control" name="title" required placeholder="Route change on the evening trip">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Message</label>
+                        <textarea class="form-control" name="message" rows="4" required placeholder="Describe the delay, the new stop order, or the departure change."></textarea>
+                    </div>
+                    <button class="btn btn-primary w-100" type="submit"><i class="fas fa-paper-plane me-1"></i> Notify passengers and parents</button>
+                </form>
+            </div>
+            <div class="card card-custom p-3" id="fleetList">
+                <h6 class="fw-bold mb-2">Buses</h6>
+                <div class="text-muted small">Loading positions…</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const fleetMap = L.map('fleetMap').setView([10.45, 76.23], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(fleetMap);
+const fleetMarkers = {};
+const fleetLines = {};
+let fleetFitted = false;
+const busIcon = L.divIcon({
+    className: '',
+    html: '<div style="background:#1b2a4a;color:#ffc107;border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;"><i class="fas fa-bus"></i></div>',
+    iconSize: [32, 32],
+    iconAnchor: [16, 16]
+});
+
+function badge(phase) {
+    if (phase === 'DELAYED') return 'danger';
+    if (phase === 'EN_ROUTE') return 'success';
+    if (phase === 'COMPLETED') return 'secondary';
+    return 'warning text-dark';
+}
+
+function renderFleet(payload) {
+    const list = document.getElementById('fleetList');
+    const points = [];
+    list.innerHTML = '<h6 class="fw-bold mb-2">Buses</h6>' + payload.buses.map(bus => {
+        if (bus.stops && bus.stops.length && !fleetLines[bus.bus_id]) {
+            fleetLines[bus.bus_id] = L.polyline(bus.stops.map(s => [s.lat, s.lng]), { color: '#0077b6', weight: 3, opacity: 0.55 }).addTo(fleetMap);
+        }
+        if (bus.latitude && bus.longitude) {
+            const latlng = [bus.latitude, bus.longitude];
+            points.push(latlng);
+            if (!fleetMarkers[bus.bus_id]) fleetMarkers[bus.bus_id] = L.marker(latlng, { icon: busIcon }).addTo(fleetMap);
+            else fleetMarkers[bus.bus_id].setLatLng(latlng);
+            fleetMarkers[bus.bus_id].bindPopup('<strong>' + bus.bus_number + '</strong><br>' + bus.phase_label + '<br>' + (bus.between || ''));
+        }
+        return '<div class="border-bottom py-2">' +
+            '<div class="d-flex justify-content-between"><strong>' + bus.bus_number + '</strong><span class="badge bg-' + badge(bus.phase) + '">' + bus.phase_label + '</span></div>' +
+            '<div class="small text-muted">' + bus.route_name + ' · ' + bus.driver_name + ' · ' + bus.passenger_count + ' students</div>' +
+            '<div class="small">' + (bus.between || bus.direction_label) + (bus.delay_reason ? ' — ' + bus.delay_reason : '') + '</div>' +
+            '</div>';
+    }).join('');
+    if (!fleetFitted && points.length) {
+        fleetMap.fitBounds(points, { padding: [40, 40], maxZoom: 13 });
+        fleetFitted = true;
+    }
+}
+
+function refreshFleet() {
+    fetch('/api/v1/tracking/fleet/')
+        .then(res => res.json())
+        .then(renderFleet)
+        .catch(() => {});
+}
+refreshFleet();
+setInterval(refreshFleet, 5000);
+</script>
+{% endblock %}

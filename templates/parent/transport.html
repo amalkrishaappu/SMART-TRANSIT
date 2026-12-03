@@ -15,6 +15,14 @@
         </div>
     </div>
 
+    <div class="card card-custom p-3 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h4 class="fw-bold mb-0"><i class="fas fa-map-marked-alt text-info me-2"></i>Live Bus Map</h4>
+            <span class="text-muted small">Refreshes every few seconds</span>
+        </div>
+        <div id="parentMap" class="map-container"></div>
+    </div>
+
     <!-- Children Overview -->
     <div class="row">
         <!-- Linked Children Cards -->
@@ -61,8 +69,19 @@
                             </div>
                         {% endif %}
 
-                        <div class="text-muted small">
+                        <div class="text-muted small mb-3">
                             <i class="fas fa-route me-1"></i> Route: <strong>{{ item.assignment.route.route_name }}</strong> ({{ item.assignment.route.route_code }})
+                        </div>
+                        <div class="border rounded p-3 live-child" data-bus-id="{{ item.assignment.bus.id }}">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <strong><i class="fas fa-location-arrow text-success me-1"></i> Live bus status</strong>
+                                <span class="badge bg-secondary live-badge">Checking…</span>
+                            </div>
+                            <div class="row mt-2 small">
+                                <div class="col-md-4"><span class="text-muted">Arrival</span><div class="fw-bold live-eta">—</div></div>
+                                <div class="col-md-4"><span class="text-muted">Scheduled</span><div class="fw-bold live-scheduled">—</div></div>
+                                <div class="col-md-4"><span class="text-muted">Position</span><div class="fw-bold live-where">—</div></div>
+                            </div>
                         </div>
                     {% else %}
                         <div class="text-muted">No bus assigned yet.</div>
@@ -112,4 +131,63 @@
         </div>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const parentMap = L.map('parentMap').setView([10.36, 76.22], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(parentMap);
+const parentMarkers = {};
+const drawnRoutes = {};
+let parentFitted = false;
+const busIcon = L.divIcon({
+    className: '',
+    html: '<div style="background:#0077b6;color:#fff;border-radius:50%;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;"><i class="fas fa-bus"></i></div>',
+    iconSize: [32, 32],
+    iconAnchor: [16, 16]
+});
+
+function paintChild(card, data) {
+    card.querySelector('.live-badge').textContent = data.phase_label || '—';
+    const eta = card.querySelector('.live-eta');
+    if (data.eta_minutes === null || data.eta_minutes === undefined) {
+        eta.textContent = data.phase === 'PASSED_STOP' ? 'Stop passed' : 'Not departed';
+    } else {
+        eta.textContent = (data.eta_minutes <= 1 ? 'Now' : data.eta_minutes + ' min') + (data.eta_clock ? ' · ' + data.eta_clock : '');
+    }
+    card.querySelector('.live-scheduled').textContent = (data.scheduled_time || '—') + (data.target_stop_name ? ' · ' + data.target_stop_name : '');
+    card.querySelector('.live-where').textContent = data.between || (data.location_fresh ? 'Live' : 'Last known');
+    if (data.stops && !drawnRoutes[data.bus_id]) {
+        const line = data.stops.map(s => [s.lat, s.lng]);
+        if (line.length) {
+            L.polyline(line, { color: '#1b2a4a', weight: 3, opacity: 0.7 }).addTo(parentMap);
+            drawnRoutes[data.bus_id] = true;
+            if (!parentFitted) {
+                parentMap.fitBounds(line, { padding: [30, 30] });
+                parentFitted = true;
+            }
+        }
+    }
+    if (data.latitude && data.longitude) {
+        const latlng = [data.latitude, data.longitude];
+        if (!parentMarkers[data.bus_id]) {
+            parentMarkers[data.bus_id] = L.marker(latlng, { icon: busIcon }).addTo(parentMap);
+        } else {
+            parentMarkers[data.bus_id].setLatLng(latlng);
+        }
+        parentMarkers[data.bus_id].bindPopup('<strong>' + (data.bus_number || 'Bus') + '</strong><br>' + (data.phase_label || ''));
+    }
+}
+
+function refreshParent() {
+    document.querySelectorAll('.live-child').forEach(card => {
+        fetch('/api/v1/tracking/bus/' + card.dataset.busId + '/')
+            .then(res => res.json())
+            .then(data => paintChild(card, data))
+            .catch(() => {});
+    });
+}
+refreshParent();
+setInterval(refreshParent, 5000);
+</script>
 {% endblock %}

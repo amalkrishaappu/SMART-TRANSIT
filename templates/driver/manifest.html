@@ -87,6 +87,50 @@
         </div>
     </div>
 
+    <!-- Live trip controls -->
+    <div class="row mb-4">
+        <div class="col-lg-5 mb-4 mb-lg-0">
+            <div class="card card-custom p-4 h-100">
+                <h4 class="fw-bold mb-2"><i class="fas fa-satellite-dish text-success me-2"></i>Share Live Location</h4>
+                <p class="text-muted small">Start the morning or evening trip, then share this phone’s GPS. If you are indoors, step the bus along the route so students can still see movement, arrival time, and delays.</p>
+                {% csrf_token %}
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button type="button" class="btn btn-success" id="startMorningBtn"><i class="fas fa-sun me-1"></i> Start morning trip</button>
+                    <button type="button" class="btn btn-primary" id="startEveningBtn"><i class="fas fa-moon me-1"></i> Start return trip</button>
+                    <button type="button" class="btn btn-outline-danger" id="endTripBtn"><i class="fas fa-flag-checkered me-1"></i> End trip</button>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button type="button" class="btn btn-outline-success" id="gpsBtn"><i class="fas fa-location-crosshairs me-1"></i> Share my GPS</button>
+                    <button type="button" class="btn btn-outline-primary" id="stepBtn"><i class="fas fa-forward me-1"></i> Move one stop segment</button>
+                    <button type="button" class="btn btn-outline-secondary" id="autoBtn"><i class="fas fa-play me-1"></i> Auto-move</button>
+                </div>
+                <form id="delayForm" class="border-top pt-3">
+                    <label class="form-label fw-semibold">Report a delay to students and parents</label>
+                    <div class="row g-2">
+                        <div class="col-4">
+                            <input type="number" min="1" class="form-control" id="delayMinutes" placeholder="Minutes" value="10">
+                        </div>
+                        <div class="col-8">
+                            <input type="text" class="form-control" id="delayReason" placeholder="Reason, e.g. traffic at Tana Junction">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-warning mt-2"><i class="fas fa-bell me-1"></i> Send delay notice</button>
+                </form>
+                <div id="driverTrackMsg" class="small mt-3 text-muted">Trip controls are ready.</div>
+            </div>
+        </div>
+        <div class="col-lg-7">
+            <div class="card card-custom p-3 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h5 class="fw-bold mb-0"><i class="fas fa-map-marked-alt text-success me-2"></i>Bus on the route</h5>
+                    <span class="badge bg-secondary" id="driverPhase">Not departed</span>
+                </div>
+                <div id="driverMap" class="map-container"></div>
+                <div class="small text-muted mt-2" id="driverWhere"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Passenger Manifest Table -->
     <div class="row">
         <div class="col-12">
@@ -171,4 +215,142 @@
 
     {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if bus %}
+<script>
+const busId = {{ bus.id }};
+const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+let driverMap, driverMarker, gpsWatch = null, autoTimer = null;
+
+const busIcon = L.divIcon({
+    className: '',
+    html: '<div style="background:#2a9d8f;color:#fff;border-radius:50%;width:34px;height:34px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);"><i class="fas fa-bus"></i></div>',
+    iconSize: [34, 34],
+    iconAnchor: [17, 17]
+});
+
+function say(message, ok) {
+    const box = document.getElementById('driverTrackMsg');
+    box.className = 'small mt-3 ' + (ok === false ? 'text-danger' : 'text-success');
+    box.textContent = message;
+}
+
+function postJson(url, body) {
+    return fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        body: JSON.stringify(body || {})
+    }).then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || 'Request failed.');
+        return data;
+    });
+}
+
+function drawFleet(data) {
+    document.getElementById('driverPhase').textContent = data.phase_label || '—';
+    document.getElementById('driverWhere').textContent = [data.between, data.next_stop ? 'Next: ' + data.next_stop : ''].filter(Boolean).join(' · ');
+    if (!data.stops || !data.stops.length || !driverMap) return;
+    if (!driverMap._routeDrawn) {
+        const line = data.stops.map(s => [s.lat, s.lng]);
+        L.polyline(line, { color: '#1b2a4a', weight: 4, dashArray: '6, 6' }).addTo(driverMap);
+        data.stops.forEach(stop => {
+            L.circleMarker([stop.lat, stop.lng], { radius: 6, color: '#fff', fillColor: '#6c757d', fillOpacity: 0.9, weight: 2 })
+                .bindPopup(stop.name).addTo(driverMap);
+        });
+        driverMap.fitBounds(line, { padding: [24, 24] });
+        driverMap._routeDrawn = true;
+    }
+    if (data.latitude && data.longitude) {
+        const latlng = [data.latitude, data.longitude];
+        if (!driverMarker) driverMarker = L.marker(latlng, { icon: busIcon, zIndexOffset: 1000 }).addTo(driverMap);
+        else driverMarker.setLatLng(latlng);
+    }
+}
+
+function refreshDriverMap() {
+    fetch('/api/v1/tracking/bus/' + busId + '/')
+        .then(res => res.json())
+        .then(drawFleet)
+        .catch(() => {});
+}
+
+document.getElementById('startMorningBtn').addEventListener('click', () => {
+    postJson('/api/v1/tracking/trip/start/', { direction: 'TO_COLLEGE' })
+        .then(data => { say(data.message, true); refreshDriverMap(); })
+        .catch(err => say(err.message, false));
+});
+document.getElementById('startEveningBtn').addEventListener('click', () => {
+    postJson('/api/v1/tracking/trip/start/', { direction: 'FROM_COLLEGE' })
+        .then(data => { say(data.message, true); refreshDriverMap(); })
+        .catch(err => say(err.message, false));
+});
+document.getElementById('endTripBtn').addEventListener('click', () => {
+    postJson('/api/v1/tracking/trip/end/', {})
+        .then(data => { say(data.message, true); refreshDriverMap(); })
+        .catch(err => say(err.message, false));
+});
+document.getElementById('stepBtn').addEventListener('click', () => {
+    postJson('/api/v1/tracking/simulate/', {})
+        .then(data => { say('Bus moved along the route.', true); drawFleet(data); })
+        .catch(err => say(err.message, false));
+});
+document.getElementById('autoBtn').addEventListener('click', (event) => {
+    if (autoTimer) {
+        clearInterval(autoTimer);
+        autoTimer = null;
+        event.currentTarget.innerHTML = '<i class="fas fa-play me-1"></i> Auto-move';
+        say('Auto-move stopped.', true);
+        return;
+    }
+    event.currentTarget.innerHTML = '<i class="fas fa-stop me-1"></i> Stop auto-move';
+    autoTimer = setInterval(() => {
+        postJson('/api/v1/tracking/simulate/', {})
+            .then(drawFleet)
+            .catch(err => { say(err.message, false); clearInterval(autoTimer); autoTimer = null; });
+    }, 4000);
+});
+document.getElementById('gpsBtn').addEventListener('click', (event) => {
+    if (gpsWatch !== null) {
+        navigator.geolocation.clearWatch(gpsWatch);
+        gpsWatch = null;
+        event.currentTarget.innerHTML = '<i class="fas fa-location-crosshairs me-1"></i> Share my GPS';
+        say('GPS sharing stopped.', true);
+        return;
+    }
+    if (!navigator.geolocation) {
+        say('This browser cannot read GPS. Use route simulation instead.', false);
+        return;
+    }
+    event.currentTarget.innerHTML = '<i class="fas fa-stop me-1"></i> Stop GPS';
+    gpsWatch = navigator.geolocation.watchPosition(pos => {
+        const speed = pos.coords.speed ? pos.coords.speed * 3.6 : 0;
+        postJson('/api/v1/tracking/ping/', {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            speed_kmh: speed,
+            heading: pos.coords.heading
+        }).then(() => { say('GPS position sent.', true); refreshDriverMap(); })
+          .catch(err => say(err.message, false));
+    }, () => say('Location permission was denied. Use route simulation instead.', false), { enableHighAccuracy: true, maximumAge: 5000 });
+});
+document.getElementById('delayForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    postJson('/api/v1/tracking/delay/', {
+        minutes: document.getElementById('delayMinutes').value,
+        reason: document.getElementById('delayReason').value
+    }).then(data => { say(data.message, true); refreshDriverMap(); })
+      .catch(err => say(err.message, false));
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+    driverMap = L.map('driverMap').setView([10.36, 76.22], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(driverMap);
+    refreshDriverMap();
+    setInterval(refreshDriverMap, 8000);
+});
+</script>
+{% endif %}
 {% endblock %}

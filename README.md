@@ -19,7 +19,7 @@ Ensure MySQL is running on `127.0.0.1:3306`:
 
 #### Step 2: Navigate to Project Directory
 ```powershell
-cd "C:\Users\User\.gemini\antigravity\scratch\smart_transit"
+cd C:\SE\SMART-TRANSIT
 ```
 
 #### Step 3: Run Database Migrations & Seed Initial Data
@@ -74,3 +74,11 @@ Open your browser at: **[http://127.0.0.1:8000/](http://127.0.0.1:8000/)**
 5. **Driver Manifest & Parent Portal**:
    - The assigned driver (`driver1` / `driver123`) immediately sees the updated passenger manifest.
    - Linked parents (`parent1` / `parent123`) view real-time notifications and transportation updates.
+
+6. **Live bus tracking**:
+   - Sign in as the driver and open the trip console. Start the morning trip (toward college) or the return trip.
+   - Choose **Share my GPS** on a phone, or **Move one stop segment** / **Auto-move** when a GPS signal is not available. The bus position is stored and drawn on the route.
+   - Sign in as `student1` or `parent1`. The dashboard shows whether the bus has not departed, is on the way, is delayed, is arriving, or has already passed the student’s stop, plus an estimated arrival time. The map marker refreshes every few seconds.
+   - A driver delay notice is sent to the students on that bus and to their linked parents.
+   - Administrators open **Live Fleet** to watch every bus and send a delay, route-change, or general notice to that bus’s passengers, parents, and driver.
+   - When the bus comes within about 700 metres of a student’s active stop, the student and linked parents receive an approach alert.
